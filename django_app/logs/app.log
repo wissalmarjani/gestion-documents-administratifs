@@ -26,3 +26,7 @@
 2026-04-27 15:20:24,822 [INFO] django.server: "GET /static/css/app.css HTTP/1.1" 304 0
 2026-04-27 15:21:16,256 [INFO] django.utils.autoreload: C:\Users\pc\Desktop\PROJET\django_app\apps\analyzer\views.py changed, reloading.
 2026-04-27 15:21:17,902 [INFO] django.utils.autoreload: Watching for file changes with StatReloader
+2026-04-27 15:23:25,464 [WARNING] analyzer.pipeline: No text extracted from PDF document_set=7. If file is scanned, ensure Tesseract is installed/configured.
+2026-04-27 15:23:29,684 [INFO] analyzer.pipeline: Pipeline completed for document_set=7 status=ERROR
+2026-04-27 15:23:29,743 [INFO] django.server: "POST / HTTP/1.1" 200 15440
+2026-04-27 15:23:29,954 [INFO] django.server: "GET /static/css/app.css HTTP/1.1" 200 670
