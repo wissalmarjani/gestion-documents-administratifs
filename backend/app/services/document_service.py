@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.models import Document
 
 
-ALLOWED_DOC_TYPES = {"CC", "INVOICE", "BC", "PHYTO"}
+ALLOWED_DOC_TYPES = {"CC", "INVOICE", "BC", "PHYTO", "AUTO"}
 ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 
@@ -50,3 +50,25 @@ def create_document(db: Session, shipment_id: int, doc_type: str, upload_file: U
     db.commit()
     db.refresh(document)
     return document
+
+
+def create_documents_for_upload(db: Session, shipment_id: int, doc_type: str, upload_file: UploadFile) -> list[Document]:
+    # AUTO mode: one dossier PDF can contain CC/INVOICE/BC/PHYTO.
+    if doc_type == "AUTO":
+        file_path = save_document_file(shipment_id, upload_file)
+        created: list[Document] = []
+        for target_type in ("CC", "INVOICE", "BC", "PHYTO"):
+            document = Document(
+                shipment_id=shipment_id,
+                doc_type=target_type,
+                filename=f"{target_type}_{upload_file.filename or 'unknown'}",
+                file_path=file_path,
+            )
+            db.add(document)
+            created.append(document)
+        db.commit()
+        for document in created:
+            db.refresh(document)
+        return created
+
+    return [create_document(db, shipment_id, doc_type, upload_file)]

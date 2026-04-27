@@ -2,7 +2,7 @@ import json
 import socket
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ from app.schemas import (
 from app.services.analysis_service import AnalysisService
 from app.services.audit_service import log_audit
 from app.services.chat_service import answer_question
-from app.services.document_service import create_document
+from app.services.document_service import create_documents_for_upload
 from app.services.report_service import build_report_pdf
 from app.worker.tasks import process_analysis_job
 
@@ -104,7 +104,7 @@ def upload_documents(
         if size > max_size:
             raise HTTPException(status_code=400, detail=f"File {f.filename} exceeds max size")
         try:
-            created.append(create_document(db, shipment_id, doc_type.upper(), f))
+            created.extend(create_documents_for_upload(db, shipment_id, doc_type.upper(), f))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     log_audit(db, "shipment.documents_uploaded", shipment_id, current_user, {"count": len(created)})
@@ -114,6 +114,7 @@ def upload_documents(
 @router.post("/{shipment_id}/analysis-jobs", response_model=AnalysisJobOut, status_code=202)
 def start_analysis(
     shipment_id: int,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role(["admin", "user"])),
 ):
@@ -125,8 +126,8 @@ def start_analysis(
     if broker_ok:
         process_analysis_job.delay(job.id, shipment_id)
     else:
-        # Fallback for local/dev environment when Redis/Celery broker is unavailable.
-        process_analysis_job(job.id, shipment_id)
+        # Non-blocking local fallback when Redis/Celery broker is unavailable.
+        background_tasks.add_task(process_analysis_job, job.id, shipment_id)
     log_audit(db, "shipment.analysis_job_started", shipment_id, current_user, {"job_id": job.id})
     refreshed = repo.get_job(job.id)
     return refreshed or job
@@ -155,7 +156,13 @@ def get_analysis_job_result(
         raise HTTPException(status_code=404, detail="Analysis run not found")
     analysis = json.loads(run.details)
     documents = db.query(Document).filter(Document.shipment_id == job.shipment_id).all()
-    return AnalysisResult(status=analysis["status"], issues=analysis["issues"], documents=documents)
+    return AnalysisResult(
+        status=analysis["status"],
+        issues=analysis["issues"],
+        documents=documents,
+        checks_by_document=analysis.get("checks_by_document", {}),
+        checks_by_tc=analysis.get("checks_by_tc", {}),
+    )
 
 
 @router.post("/{shipment_id}/analyze", response_model=AnalysisResult)
@@ -166,7 +173,13 @@ def analyze_sync_legacy(
 ):
     run, analysis, documents = AnalysisService(db).run_analysis(shipment_id)
     log_audit(db, "shipment.analysis_sync", shipment_id, current_user, {"run_id": run.id})
-    return AnalysisResult(status=analysis["status"], issues=analysis["issues"], documents=documents)
+    return AnalysisResult(
+        status=analysis["status"],
+        issues=analysis["issues"],
+        documents=documents,
+        checks_by_document=analysis.get("checks_by_document", {}),
+        checks_by_tc=analysis.get("checks_by_tc", {}),
+    )
 
 
 @router.get("/{shipment_id}/report")

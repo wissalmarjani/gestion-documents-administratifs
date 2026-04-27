@@ -54,6 +54,8 @@ class AnalysisResult(BaseModel):
     status: str
     issues: List[Issue]
     documents: List[DocumentOut]
+    checks_by_document: Dict[str, Dict[str, str]] = {}
+    checks_by_tc: Dict[str, Dict[str, str]] = {}
 
 
 class ChatRequest(BaseModel):

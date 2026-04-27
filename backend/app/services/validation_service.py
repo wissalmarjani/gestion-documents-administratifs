@@ -17,9 +17,9 @@ DEFAULT_RULES = [
 
 REQUIRED_FIELDS_BY_DOC_TYPE = {
     "CC": ["consignee", "packages", "gross_weight", "destination"],
-    "INVOICE": ["consignee", "commercial_weight", "incoterm", "destination"],
-    "BC": ["consignee", "packages", "destination", "transport_type"],
-    "PHYTO": ["consignee", "transport_unit_number", "destination", "transport_type"],
+    "INVOICE": ["consignee", "commercial_weight", "destination"],
+    "BC": ["consignee", "packages", "destination"],
+    "PHYTO": ["consignee", "destination", "transport_type"],
 }
 
 
@@ -42,13 +42,28 @@ def validate_consistency(documents: List[Document], rules: list[dict] | None = N
     issues = []
     status = "VALID"
     rules = rules or DEFAULT_RULES
+    checks_by_document: Dict[str, Dict[str, str]] = {}
+    checks_by_tc: Dict[str, Dict[str, str]] = {}
+
+    fields_for_transport = [
+        "consignee",
+        "packages",
+        "gross_weight",
+        "commercial_weight",
+        "transport_unit_number",
+        "incoterm",
+        "destination",
+        "transport_type",
+    ]
 
     # Validation de structure par type de document.
     for doc in documents:
+        doc_checks = {}
         required = REQUIRED_FIELDS_BY_DOC_TYPE.get(doc.doc_type, [])
         for field in required:
             value = getattr(doc, field, None)
             if value in (None, ""):
+                doc_checks[field] = "MANQUANT"
                 issues.append(
                     {
                         "field": field,
@@ -58,6 +73,32 @@ def validate_consistency(documents: List[Document], rules: list[dict] | None = N
                     }
                 )
                 status = "INCONSISTENT"
+            else:
+                doc_checks[field] = "OK"
+
+        # Verification de forme juridique minimale (presence d'en-tete de type de document).
+        text_blob = (doc.raw_text or "").lower()
+        legal_markers = {
+            "INVOICE": ["invoice", "facture"],
+            "CC": ["certificate", "conformity", "certificat"],
+            "BC": ["purchase order", "bon de commande", "commande"],
+            "PHYTO": ["phytosanitary", "phyto", "phytosanitaire"],
+        }
+        markers = legal_markers.get(doc.doc_type, [])
+        if markers and not any(marker in text_blob for marker in markers):
+            doc_checks["document_legal_form"] = "INVALIDE"
+            issues.append(
+                {
+                    "field": "document_legal_form",
+                    "level": "ERROR",
+                    "message": f"Forme juridique invalide: en-tete {doc.doc_type} non detecte",
+                    "values": {doc.doc_type: "header_missing"},
+                }
+            )
+            status = "INCONSISTENT"
+        else:
+            doc_checks["document_legal_form"] = "OK"
+        checks_by_document[doc.doc_type] = doc_checks
 
     for rule in rules:
         field = rule["field"]
@@ -106,4 +147,18 @@ def validate_consistency(documents: List[Document], rules: list[dict] | None = N
             )
             status = "INCONSISTENT"
 
-    return {"status": status, "issues": issues}
+    # Group checks by TC (transport unit).
+    for doc in documents:
+        tc = (doc.transport_unit_number or "").strip() or "TC_INCONNU"
+        if tc not in checks_by_tc:
+            checks_by_tc[tc] = {}
+        for field in fields_for_transport:
+            value = getattr(doc, field, None)
+            checks_by_tc[tc][f"{doc.doc_type}.{field}"] = "OK" if value not in (None, "") else "MANQUANT"
+
+    return {
+        "status": status,
+        "issues": issues,
+        "checks_by_document": checks_by_document,
+        "checks_by_tc": checks_by_tc,
+    }
